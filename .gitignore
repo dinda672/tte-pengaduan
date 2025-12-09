@@ -1,0 +1,16 @@
+# Node
+node_modules/
+dist/
+.vscode/
+
+# Env
+.env
+.env.local
+.env.*.local
+
+# build / logs
+build/
+.DS_Store
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
