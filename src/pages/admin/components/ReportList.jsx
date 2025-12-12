@@ -1,5 +1,3 @@
-// src/pages/admin/components/ReportList.js
-
 import React from 'react';
 import { 
     Table, Thead, Tbody, Tr, Th, Td, TableContainer, Tag, 
@@ -7,7 +5,6 @@ import {
 } from '@chakra-ui/react';
 import { FaEye, FaTrashAlt, FaRegCheckCircle, FaHourglassHalf, FaSyncAlt } from 'react-icons/fa';
 import { format } from 'date-fns';
-
 
 // Helper functions 
 const getStatusColor = (status) => {
@@ -53,30 +50,40 @@ export default function ReportList({ reports, onViewDetail, onDelete }) {
             <Table variant="simple" size="md" minW="full">
                 <Thead>
                     <Tr bg="gray.100">
-                        <Th w="5%">NO</Th> 
-                        <Th w="35%">Judul Pengaduan</Th>
-                        <Th w="20%">Tanggal Masuk</Th>
-                        <Th w="15%">Status</Th>
-                        <Th w="25%" textAlign="center">Aksi</Th>
+                        <Th w="3%">NO</Th> 
+                        <Th w="20%">Kendala</Th>
+                        <Th w="15%">Instansi</Th> 
+                        <Th w="15%">Tanggal Masuk</Th>
+                        <Th w="12%">Status</Th>
+                        <Th w="15%" textAlign="center">Aksi</Th>
                     </Tr>
                 </Thead>
                 <Tbody>
                     {reports.map((report, index) => { 
                         const statusLower = (report.status || 'baru').toLowerCase();
                         const isSelesai = statusLower === 'selesai';
+
                         return (
                             <Tr key={report.id} _hover={{ bg: 'blue.50' }}>
-                                
-                                <Td fontWeight="semibold" color="gray.700">{index + 1}</Td> {/* ⬅️ KUNCI: Kolom NO */}
+                                <Td fontWeight="semibold" color="gray.700">{index + 1}</Td>
 
                                 <Td>
                                     <CText noOfLines={1} title={report.kendala}>
                                         {report.kendala || 'Judul Tidak Tersedia'}
                                     </CText>
                                 </Td>
+
+                                {/* 💡 KOLOM INSTANSI */}
+                                <Td fontSize="sm" color="gray.600">
+                                    <CText noOfLines={1} fontWeight="medium" title={report.instansi}>
+                                        {report.instansi || '-'}
+                                    </CText>
+                                </Td>
+
                                 <Td fontSize="sm" color="gray.600">
                                     {formatDate(report.created_at)}
                                 </Td>
+
                                 <Td>
                                     <Tag 
                                         colorScheme={getStatusColor(statusLower)} 
@@ -88,6 +95,7 @@ export default function ReportList({ reports, onViewDetail, onDelete }) {
                                         {statusLower.toUpperCase()}
                                     </Tag>
                                 </Td>
+
                                 <Td textAlign="center">
                                     <HStack spacing={2} justifyContent="center">
                                         <Button size="sm" colorScheme="blue" leftIcon={<FaEye />}
@@ -99,9 +107,11 @@ export default function ReportList({ reports, onViewDetail, onDelete }) {
                                             size="sm" 
                                             colorScheme="red" 
                                             leftIcon={<FaTrashAlt />}
-                                            onClick={() => onDelete(report.id)} 
+                                            onClick={() => onDelete && onDelete(report.id)}
                                             borderRadius="md"
-                                            isDisabled={!isSelesai} // ⬅️ KUNCI: Hanya bisa dihapus jika Selesai
+                                            isDisabled={!isSelesai}
+                                            opacity={!isSelesai ? 0.5 : 1}
+                                            cursor={!isSelesai ? "not-allowed" : "pointer"}
                                             title={!isSelesai ? "Hapus hanya bisa dilakukan pada laporan berstatus 'Selesai'." : "Hapus laporan yang sudah selesai."}
                                         >
                                             Hapus

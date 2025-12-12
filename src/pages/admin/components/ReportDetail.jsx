@@ -1,17 +1,20 @@
-// src/pages/admin/components/ReportDetail.js (Versi Sesuai Skema Denormalized)
+// src/pages/admin/components/ReportDetail.js (Versi Final)
 
 import React, { useState, useEffect } from 'react';
 import { 
     Modal, ModalOverlay, ModalContent, ModalHeader, ModalFooter, 
     ModalBody, ModalCloseButton, Button, FormControl, FormLabel, 
     Select, Textarea, Box, Text as CText, useToast, VStack, 
-    Alert, AlertIcon, SimpleGrid, Center, Spinner 
+    Alert, AlertIcon, SimpleGrid, Center, Spinner, Link // Link diimport dari Chakra UI
 } from '@chakra-ui/react';
 import { FaRegCheckCircle } from 'react-icons/fa';
 import { format } from 'date-fns';
 
 import { supabase } from '../../../services/supabaseClient'; 
 
+// URL Project Supabase Anda. Diambil dari kode supabaseClient Anda.
+// Kita hanya mengambil URL utama.
+const SUPABASE_PROJECT_URL = "https://rhectncgrmjelgpgksyj.supabase.co"; 
 
 // Fungsi pembantu untuk menampilkan label dan nilai data dengan rapi
 const DetailItem = ({ label, value }) => (
@@ -35,10 +38,9 @@ export default function ReportDetail({ isOpen, onClose, reportId, onRefresh }) {
         if (!id) return;
         setLoading(true);
 
-        // KARENA DATA PROFIL ADA DI TABEL PENGADUAN, KITA HANYA PERLU MENGAMBIL TABEL INI
+        // Mengambil SEMUA kolom dari tabel pengaduan (termasuk lampiran_url)
         const { data: reportData, error: reportError } = await supabase
             .from('pengaduan')
-            // Ambil semua kolom, termasuk nama, kecamatan, dan desa
             .select('*') 
             .eq('id', id)
             .single();
@@ -74,17 +76,13 @@ export default function ReportDetail({ isOpen, onClose, reportId, onRefresh }) {
         const updatePayload = {
             status: status.toLowerCase(),
             catatan_admin: catatanAdmin,
-            // Jika Anda memiliki kolom updated_at, pastikan kolom ini di-update oleh Supabase.
-            // Jika tidak, biarkan Supabase yang mengurus atau tambahkan secara manual:
-            // updated_at: new Date().toISOString(), 
         };
 
         const { error } = await supabase
             .from('pengaduan')
             .update(updatePayload)
             .eq('id', reportId); 
-            // .select(); <-- Dihapus untuk menghindari error "Could not find the 'updated_at' column"
-
+            
         setIsUpdating(false);
 
         if (error) {
@@ -135,7 +133,6 @@ export default function ReportDetail({ isOpen, onClose, reportId, onRefresh }) {
                         <Box p={4} bg="gray.50" borderRadius="lg" border="1px solid" borderColor="gray.200">
                             <CText fontWeight="extrabold" fontSize="lg" mb={3} color="blue.700">👤 Detail Pelapor</CText>
                             <SimpleGrid columns={{ base: 1, md: 3 }} spacing={4}>
-                                {/* Menggunakan report.nama, report.kecamatan, report.desa */}
                                 <DetailItem label="Nama Lengkap" value={report.nama} />
                                 <DetailItem label="Email" value={report.email_pelapor || '-'} /> 
                                 <DetailItem label="Instansi" value={report.instansi || '-'} />
@@ -158,12 +155,30 @@ export default function ReportDetail({ isOpen, onClose, reportId, onRefresh }) {
                             </SimpleGrid>
                         </Box>
 
-                        {/* Deskripsi */}
+                        {/* Deskripsi & Lampiran (MODIFIKASI DI SINI) */}
                         <Box>
                             <CText fontWeight="extrabold" fontSize="lg" mb={2} color="blue.700">💬 Deskripsi</CText>
                             <Box p={3} border="1px solid" borderColor="gray.200" borderRadius="md" bg="white">
                                 <CText whiteSpace="pre-wrap">{report.deskripsi || '*Tidak ada deskripsi.*'}</CText>
                             </Box>
+
+                            {/* 💡 BLOK BARU UNTUK LAMPIRAN 💡 */}
+                            {report.lampiran_url && (
+                                <Box mt={4} pt={4} borderTop="1px solid" borderColor="gray.200">
+                                    <CText fontWeight="extrabold" fontSize="lg" mb={2} color="blue.700">📎 Bukti Lampiran</CText>
+                                    <Link 
+                                        // URL untuk mengakses file di Storage bucket 'lampiran'
+                                        href={`${SUPABASE_PROJECT_URL}/storage/v1/object/public/lampiran/${report.lampiran_url}`} 
+                                        isExternal 
+                                        color="teal.500" 
+                                        fontWeight="semibold"
+                                    >
+                                        Lihat File Lampiran (Klik untuk Download/Preview)
+                                    </Link>
+                                    <CText fontSize="sm" color="gray.500">Path File: {report.lampiran_url}</CText>
+                                </Box>
+                            )}
+                            {/* 💡 END BLOK LAMPIRAN 💡 */}
                         </Box>
                         
                         {/* Tindak Lanjut & Update Status */}

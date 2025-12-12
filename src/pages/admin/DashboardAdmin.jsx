@@ -1,25 +1,28 @@
-// src/pages/admin/DashboardAdmin.js
-
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
-    Box, Heading, SimpleGrid, Stat, StatLabel, StatNumber,
-    VStack, Flex, Spacer, useToast, useDisclosure,
+    Box, Heading, VStack, Flex, useToast, useDisclosure,
     AlertDialog, AlertDialogBody, AlertDialogFooter, AlertDialogHeader, 
     AlertDialogContent, AlertDialogOverlay, Button, Text as CText,
-    Spinner, Center, HStack, Icon, Divider,
+    Spinner, Center, HStack, Select, Input, Icon
 } from '@chakra-ui/react';
 import { useNavigate, Link } from 'react-router-dom';
-import { FaTachometerAlt, FaClipboardList, FaUsers, FaSignOutAlt } from 'react-icons/fa';
+import { FaTachometerAlt, FaClipboardList, FaSignOutAlt, FaComment, FaFileExcel, FaPrint } from 'react-icons/fa'; 
+import { format } from 'date-fns'; 
+import * as XLSX from 'xlsx'; 
 
-// 🚨 PASTIKAN PATH INI BENAR 
 import { supabase } from '../../services/supabaseClient'; 
-import { useAuth } from '../../context/AuthContext'; // Jika Anda menggunakan AuthContext
-
 import ReportList from './components/ReportList'; 
 import ReportDetail from './components/ReportDetail'; 
 
-
-// --- KOMPONEN PEMBANTU (DIPINDAHKAN KE DALAM FILE INI) ---
+// Helper untuk format tanggal di Excel
+const formatDate = (dateString) => {
+    if (!dateString) return '-';
+    try {
+        return format(new Date(dateString), 'dd MMM yyyy, HH:mm');
+    } catch (error) {
+        return dateString;
+    }
+};
 
 const StatCard = ({ title, value, colorScheme }) => (
     <VStack 
@@ -37,28 +40,32 @@ const StatCard = ({ title, value, colorScheme }) => (
     </VStack>
 );
 
+// --- KOMPONEN ADMIN SIDEBAR (DENGAN LOGOUT DAN LIVE CHAT NONAKTIF) ---
 const AdminSidebar = () => {
-    // 🚨 Jika AuthContext digunakan, pastikan fungsinya diimpor/disediakan dengan benar
-    // const { user, signOut } = useAuth(); // (Dikomenter jika tidak digunakan)
     const toast = useToast(); 
     const navigate = useNavigate();
 
     const handleLogout = async () => {
-        const { error } = await supabase.auth.signOut(); // Gunakan supabase.auth.signOut()
+        const { error } = await supabase.auth.signOut();
         if (error) {
             toast({ title: "Logout Gagal", description: error.message, status: "error" });
         } else {
-            navigate('/login');
+            navigate('/login'); 
         }
     };
 
-    const NavItem = ({ icon: Icon, children, to }) => (
+    // NavItem disesuaikan untuk menerima prop isDisabled
+    const NavItem = ({ icon: Icon, children, to, isDisabled = false }) => (
         <Button 
             as={Link}
-            to={to}
+            to={to} 
+            isDisabled={isDisabled}
             w="full" justifyContent="flex-start" leftIcon={<Icon />} variant="ghost"
             colorScheme="whiteAlpha" color="white"
-            _hover={{ bg: 'blue.700' }} p={6} fontSize="lg"
+            // Atur hover agar tombol nonaktif terlihat berbeda
+            _hover={{ bg: isDisabled ? 'blue.600' : 'blue.700' }} 
+            cursor={isDisabled ? 'not-allowed' : 'pointer'}
+            p={6} fontSize="lg"
         >
             {children}
         </Button>
@@ -70,22 +77,39 @@ const AdminSidebar = () => {
             <VStack spacing={2} align="stretch" flex="1">
                 <NavItem icon={FaTachometerAlt} to="/admin/dashboard">Dashboard</NavItem>
                 <NavItem icon={FaClipboardList} to="/admin/dashboard">Kelola Pengaduan</NavItem> 
-                <NavItem icon={FaUsers} to="/admin/pengguna">Kelola Pengguna</NavItem> 
+                
+                {/* 💡 LIVE CHAT DINONAKTIFKAN */}
+                <NavItem 
+                    icon={FaComment} 
+                    to="#" // Menggunakan '#' agar tidak me-redirect, meskipun Link
+                    isDisabled={true} 
+                >
+                    Live Chat
+                </NavItem> 
             </VStack>
-            <Box flexGrow={1} /> {/* Spacer pengganti */}
-            <Box borderTop="1px solid" borderColor="blue.500" pt={4}>
-                <CText color="whiteAlpha.800" fontSize="sm" mb={2}>Selamat Datang, admin@gmail.com!</CText>
-                <Button w="full" leftIcon={<FaSignOutAlt />} colorScheme="red" variant="solid" onClick={handleLogout}>
-                    Keluar
-                </Button>
-            </Box>
+
+            {/* 💡 TOMBOL LOGOUT DITAMBAHKAN KEMBALI */}
+            <Button
+                leftIcon={<FaSignOutAlt />}
+                colorScheme="red"
+                variant="solid"
+                w="full"
+                onClick={handleLogout}
+                mt={4} 
+                p={6} fontSize="lg"
+            >
+                Keluar
+            </Button>
+            
+            <CText color="whiteAlpha.800" fontSize="sm" mt={2} textAlign="center">
+                Selamat Datang, Admin! 
+            </CText>
         </VStack>
     );
 };
 
 
 // --- KOMPONEN UTAMA DASHBOARD ---
-
 export default function DashboardAdmin() {
     const toast = useToast(); 
     const { isOpen, onOpen, onClose } = useDisclosure();
@@ -94,59 +118,112 @@ export default function DashboardAdmin() {
     const [selectedReportId, setSelectedReportId] = useState(null);
     const [loading, setLoading] = useState(true);
     
+    const [filters, setFilters] = useState({
+        status: 'all', 
+        instansi: '',   
+    });
+
     const [isDeleteOpen, setIsDeleteOpen] = useState(false);
     const [reportToDeleteId, setReportToDeleteId] = useState(null);
     const cancelRef = useRef();
 
-    // 🚨 Fungsi utama untuk mengambil data dan memperbarui state laporan (useCallback untuk caching)
+
+    // --- FUNGSI 1: FETCH DATA DENGAN HANYA MENGAMBIL KOLOM UTAMA & INSTANSI ---
     const fetchReportsAndStats = useCallback(async () => {
         setLoading(true);
-        const { data: reportsData, error } = await supabase
+
+        // 1. Buat Query Dasar
+        let query = supabase
             .from('pengaduan')
-            .select('id, created_at, kendala, status')
+            // 💡 HANYA AMBIL KOLOM YANG DIBUTUHKAN (TANPA JOIN KE PROFILES)
+            .select('id, created_at, kendala, status, instansi') 
             .order('created_at', { ascending: false });
 
-        if (error) {
-             console.error("Error fetching reports:", error);
-             setLoading(false);
-             return;
+        // 2. Terapkan Filter Status
+        if (filters.status !== 'all') {
+            query = query.eq('status', filters.status);
         }
 
-        if (reportsData) {
-            setReports(reportsData); // ⬅️ KUNCI: Memperbarui state laporan
+        // 3. Terapkan Filter Instansi (pencarian teks fleksibel)
+        if (filters.instansi) {
+            query = query.ilike('instansi', `%${filters.instansi}%`);
+        }
 
-            // Hitung Statistik
-            const counts = { total: reportsData.length, baru: 0, 'diproses': 0, 'selesai': 0, 'menunggu proses': 0 };
+        const { data: reportsData, error } = await query;
+
+        if (!error && reportsData) {
+            setReports(reportsData);
+
+            // Perhitungan Statistik
+            const counts = { total: reportsData.length, baru: 0, 'menunggu proses': 0, 'diproses': 0, 'selesai': 0 };
             reportsData.forEach(report => {
-                const statusKey = (report.status || 'baru').toLowerCase();
-                if (counts[statusKey] !== undefined) {
-                    counts[statusKey]++;
-                } else if (statusKey === 'baru') {
-                    counts.baru++; 
-                }
+                const s = (report.status || 'baru').toLowerCase().replace(/\s/g, '');
+                if (s.includes('baru') || s.includes('menunggu')) counts['menunggu proses']++;
+                else if (s.includes('diproses')) counts['diproses']++;
+                else if (s.includes('selesai')) counts['selesai']++;
             });
-            
+
             setStats({
-                total: counts.total,
-                menunggu: counts.baru + (counts['menunggu proses'] || 0), // Gabung 'baru' dan 'menunggu proses'
-                diproses: counts.diproses || 0,
-                selesai: counts.selesai || 0,
+                total: reportsData.length,
+                menunggu: counts['menunggu proses'],
+                diproses: counts['diproses'],
+                selesai: counts['selesai'],
             });
+        } else if (error) {
+             toast({ title: "Error", description: "Gagal memuat data: " + error.message, status: "error" });
         }
+
         setLoading(false);
-    }, []);
+    }, [filters, toast]); 
+
 
     useEffect(() => {
         fetchReportsAndStats();
     }, [fetchReportsAndStats]);
+    
+    // --- FUNGSI 2: HANDLE PERUBAHAN FILTER DARI UI ---
+    const handleFilterChange = (name, value) => {
+        setFilters(prev => ({
+            ...prev,
+            [name]: value,
+        }));
+    };
 
+    // --- FUNGSI 3: HANDLE EKSPOR KE EXCEL (INSTANSI MENGGANTIKAN NAMA) ---
+    const handleExportExcel = () => {
+        if (reports.length === 0) {
+            toast({ title: "Tidak ada data", description: "Tidak ada laporan untuk diekspor.", status: "warning" });
+            return;
+        }
+
+        const dataToExport = reports.map(report => ({
+            "NO": report.id,
+            "JUDUL KENDALA": report.kendala || 'Tidak Ada Judul',
+            "INSTANSI": report.instansi || '-', // 💡 MENGGANTIKAN NAMA
+            "TANGGAL MASUK": formatDate(report.created_at),
+            "STATUS": report.status?.toUpperCase() || 'BARU',
+        }));
+
+        const ws = XLSX.utils.json_to_sheet(dataToExport);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "Laporan Pengaduan");
+        XLSX.writeFile(wb, `Laporan_Pengaduan_TTE_${format(new Date(), 'yyyyMMdd_HHmm')}.xlsx`);
+        
+        toast({ title: "Ekspor Berhasil", description: `Laporan (${reports.length} baris) telah diunduh.`, status: "success" });
+    };
+    
+    // --- FUNGSI 4: HANDLE PRINT/PDF ---
+    const handlePrint = () => {
+        window.print();
+    };
+
+    // --- LOGIKA VIEW & DELETE (TETAP SAMA) ---
     const handleViewDetail = (id) => {
         setSelectedReportId(id);
         onOpen();
     };
 
     const handleDeleteClick = (reportId) => {
-        // Cek status laporan (Logika ada juga di ReportList, ini hanya safety check)
         const reportStatus = reports.find(r => r.id === reportId)?.status;
         if (reportStatus && reportStatus.toLowerCase() !== 'selesai') {
             toast({
@@ -162,10 +239,13 @@ export default function DashboardAdmin() {
         setIsDeleteOpen(true);
     };
 
-    // 🚨 KUNCI PERBAIKAN REFRESH DATA SETELAH HAPUS
+    const removeReportFromUI = (id) => {
+        setReports(prev => prev.filter(r => r.id !== id));
+        fetchReportsAndStats(); 
+    }
+
     const handleDeleteReport = async () => {
         setIsDeleteOpen(false);
-
         if (!reportToDeleteId) return;
 
         const { error } = await supabase
@@ -175,35 +255,31 @@ export default function DashboardAdmin() {
 
         if (error) {
             toast({
-                title: "Gagal Menghapus.",
-                description: `Terjadi error: ${error.message}`,
+                title: "Gagal Menghapus",
+                description: error.message,
                 status: "error",
-                duration: 5000,
-                isClosable: true,
             });
-        } else {
-            toast({
-                title: "Berhasil!",
-                description: "Pengaduan berhasil dihapus.",
-                status: "success",
-                duration: 3000,
-                isClosable: true,
-            });
-            
-            // ⬅️ KUNCI: Panggil fungsi fetch untuk memuat ulang daftar Laporan
-            await fetchReportsAndStats(); 
+            return;
         }
+
+        toast({
+            title: "Berhasil!",
+            description: "Pengaduan berhasil dihapus.",
+            status: "success",
+        });
+
+        removeReportFromUI(reportToDeleteId);
         setReportToDeleteId(null);
     };
 
     const handleCloseDetail = () => {
         setSelectedReportId(null);
         onClose();
-        fetchReportsAndStats(); // Refresh data setelah detail ditutup (untuk update status)
+        fetchReportsAndStats();
     };
-    
+    // --- END LOGIKA VIEW & DELETE ---
 
-    // TAMPILAN LOADING
+
     if (loading) {
         return (
             <Flex minH="100vh">
@@ -224,28 +300,75 @@ export default function DashboardAdmin() {
             <Box flex="1" p={8}>
                 <Heading size="xl" mb={8} color="gray.800">Dashboard Admin</Heading>
 
-                {/* Statistik Ringkas */}
                 <Box>
                     <Heading size="lg" mb={4} color="gray.700">Statistik Ringkas</Heading>
                     <HStack spacing={5} w="full">
-                        <StatCard title="Total Pengaduan" value={stats.total} colorScheme="blue" />
+                        <StatCard title="Total Pengaduan (Tampil)" value={stats.total} colorScheme="blue" />
                         <StatCard title="Menunggu Proses" value={stats.menunggu} colorScheme="orange" />
                         <StatCard title="Diproses" value={stats.diproses} colorScheme="yellow" />
                         <StatCard title="Selesai" value={stats.selesai} colorScheme="green" />
                     </HStack>
                 </Box>
 
-                {/* Daftar Pengaduan Terbaru */}
                 <Heading size="lg" mt={10} mb={4} color="gray.700">Daftar Pengaduan Terbaru</Heading>
                 
+                {/* UI FILTER DAN EKSPOR */}
+                <VStack spacing={4} align="stretch" mb={6}>
+                    <HStack spacing={4} justifyContent="space-between" wrap="wrap">
+                        {/* KONTROL FILTER */}
+                        <HStack spacing={3}>
+                            <CText fontWeight="medium">Filter:</CText>
+                            <Select 
+                                placeholder="Status Laporan" 
+                                w="180px" 
+                                value={filters.status}
+                                onChange={(e) => handleFilterChange('status', e.target.value)}
+                                isDisabled={loading}
+                            >
+                                <option value="all">Semua Status</option>
+                                <option value="baru">BARU</option>
+                                <option value="diproses">DIPROSES</option>
+                                <option value="selesai">SELESAI</option>
+                            </Select>
+                            <Input 
+                                placeholder="Cari Instansi..." 
+                                w="250px" 
+                                value={filters.instansi}
+                                onChange={(e) => handleFilterChange('instansi', e.target.value)}
+                                isDisabled={loading}
+                            />
+                        </HStack>
+                        
+                        {/* TOMBOL AKSI EKSPOR/CETAK */}
+                        <HStack spacing={3}>
+                            <Button 
+                                colorScheme="green" 
+                                leftIcon={<FaFileExcel />} 
+                                onClick={handleExportExcel}
+                                isDisabled={loading || reports.length === 0}
+                            >
+                                Ekspor Excel
+                            </Button>
+                            <Button 
+                                colorScheme="gray" 
+                                leftIcon={<FaPrint />} 
+                                onClick={handlePrint}
+                                isDisabled={loading || reports.length === 0}
+                            >
+                                Cetak/PDF
+                            </Button>
+                        </HStack>
+                    </HStack>
+                </VStack>
+                {/* END UI FILTER DAN EKSPOR */}
+
                 <ReportList 
                     reports={reports} 
                     onViewDetail={handleViewDetail} 
-                    onDelete={handleDeleteClick} // Kirim handler hapus ke komponen List
+                    onDelete={handleDeleteClick}
                 />
             </Box>
             
-            {/* Modal Detail (ReportDetail) */}
             <ReportDetail 
                 isOpen={isOpen} 
                 onClose={handleCloseDetail} 
@@ -253,7 +376,7 @@ export default function DashboardAdmin() {
                 onRefresh={fetchReportsAndStats} 
             />
             
-            {/* AlertDialog untuk Konfirmasi Hapus */}
+            {/* ALERT DIALOG DELETE */}
             <AlertDialog
                 isOpen={isDeleteOpen}
                 leastDestructiveRef={cancelRef}
@@ -263,7 +386,7 @@ export default function DashboardAdmin() {
                     <AlertDialogContent borderRadius="lg">
                         <AlertDialogHeader fontSize="lg" fontWeight="bold">Konfirmasi Hapus Pengaduan</AlertDialogHeader>
                         <AlertDialogBody>
-                            Apakah Anda yakin ingin menghapus pengaduan ID **#{reportToDeleteId}**? Data ini akan hilang secara permanen.
+                            Apakah Anda yakin ingin menghapus pengaduan ID <b>#{reportToDeleteId}</b>? Data ini akan hilang permanen.
                         </AlertDialogBody>
 
                         <AlertDialogFooter>
